@@ -7,6 +7,7 @@ const express = require('express');
 const http = require('http');
 const { Server } = require('socket.io');
 const path = require('path');
+const cors = require('cors');
 const {
   createRoom, joinRoom, reconnectPlayer, handleDisconnect,
   startGame, rollDice, makeMove, addChat, getRoom, resetGame,
@@ -14,18 +15,35 @@ const {
 
 const app = express();
 const server = http.createServer(app);
+
+// ─── CORS CONFIGURATION ────────────────────────────────────────────────────
+// Allows your Vercel frontend + local development
+const ALLOWED_ORIGINS = [
+  'https://play-ludo-online.vercel.app',
+  'http://localhost:3000',
+  'http://localhost:5173',
+];
+
+app.use(cors({
+  origin: ALLOWED_ORIGINS,
+  methods: ['GET', 'POST'],
+  credentials: false,
+}));
+
 const io = new Server(server, {
-  cors: { origin: '*' },
+  cors: {
+    origin: ALLOWED_ORIGINS,
+    methods: ['GET', 'POST'],
+    credentials: false,
+  },
   pingTimeout: 60000,
 });
 
-app.use(express.static(path.join(__dirname, 'public')));
 app.use(express.json());
 
-// Serve index for all routes (SPA routing)
-app.get('*', (req, res) => {
-  res.sendFile(path.join(__dirname, 'public', 'index.html'));
-});
+// ─── HEALTH / KEEP-ALIVE ENDPOINT ─────────────────────────────────────────
+app.get('/ping', (req, res) => res.json({ status: 'ok', time: Date.now() }));
+app.get('/', (req, res) => res.json({ status: '🎲 Ludo server is running' }));
 
 // Anti-spam: track last message time per socket
 const lastMessageTime = new Map();
@@ -213,7 +231,19 @@ function buildStats(gameState, room) {
   };
 }
 
+// ─── KEEP-ALIVE SELF-PING ──────────────────────────────────────────────────
+// Prevents Render free tier from sleeping during active sessions (pings every 14 min)
+if (process.env.RENDER_EXTERNAL_URL) {
+  const keepAliveUrl = `${process.env.RENDER_EXTERNAL_URL}/ping`;
+  setInterval(() => {
+    fetch(keepAliveUrl)
+      .then(() => console.log('[ping] keep-alive ok'))
+      .catch(err => console.warn('[ping] keep-alive failed:', err.message));
+  }, 14 * 60 * 1000);
+}
+
 const PORT = process.env.PORT || 3000;
 server.listen(PORT, () => {
-  console.log(`\n🎲 Ludo Multiplayer Server running on http://localhost:${PORT}\n`);
+  console.log(`\n🎲 Ludo Multiplayer Server running on http://localhost:${PORT}`);
+  console.log(`   Allowed origins: ${ALLOWED_ORIGINS.join(', ')}\n`);
 });
